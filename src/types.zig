@@ -28,6 +28,10 @@ pub const PrimType = enum {
     points,
     basis_curves,
     skeleton,
+    skel_root,
+    point_instancer,
+    material,
+    shader,
 
     pub fn toSpecifier(self: PrimType) []const u8 {
         return switch (self) {
@@ -37,6 +41,10 @@ pub const PrimType = enum {
             .points => "Points",
             .basis_curves => "BasisCurves",
             .skeleton => "Skeleton",
+            .skel_root => "SkelRoot",
+            .point_instancer => "PointInstancer",
+            .material => "Material",
+            .shader => "Shader",
         };
     }
 };
@@ -109,10 +117,12 @@ pub const Value = union(enum) {
     float_val: f64,
     float2: [2]f32,
     float3: [3]f32,
+    float4: [4]f32,
     int_array: []const i32,
     float_array: []const f32,
     float2_array: []const [2]f32,
     float3_array: []const [3]f32,
+    float4_array: []const [4]f32,
     token: []const u8,
     token_array: []const []const u8,
     matrix4d: [4][4]f64,
@@ -140,6 +150,12 @@ pub const Attribute = struct {
 pub const CustomDataEntry = struct {
     key: []const u8,
     value: Value,
+};
+
+pub const Relationship = struct {
+    name: []const u8,
+    target: ?[]const u8 = null,
+    targets: std.ArrayListUnmanaged([]const u8) = .empty,
 };
 
 // ---------------------------------------------------------------------------

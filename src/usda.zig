@@ -117,6 +117,11 @@ fn writePrim(w: anytype, prim: *const Prim, depth: u32) !void {
     try writeIndent(w, depth);
     try w.writeAll("{\n");
 
+    // Relationships
+    for (prim.relationships.items) |*rel| {
+        try writeRelationship(w, rel, depth + 1);
+    }
+
     // Attributes
     for (prim.attributes.items) |*attr| {
         try writeAttribute(w, attr, depth + 1);
@@ -205,6 +210,17 @@ fn writeValue(w: anytype, val: *const Value, depth: u32) !void {
             try writeF32(w, v[2]);
             try w.writeAll(")");
         },
+        .float4 => |v| {
+            try w.writeAll("(");
+            try writeF32(w, v[0]);
+            try w.writeAll(", ");
+            try writeF32(w, v[1]);
+            try w.writeAll(", ");
+            try writeF32(w, v[2]);
+            try w.writeAll(", ");
+            try writeF32(w, v[3]);
+            try w.writeAll(")");
+        },
         .int_array => |arr| {
             try w.writeAll("[");
             for (arr, 0..) |v, i| {
@@ -243,6 +259,22 @@ fn writeValue(w: anytype, val: *const Value, depth: u32) !void {
                 try writeF32(w, v[1]);
                 try w.writeAll(", ");
                 try writeF32(w, v[2]);
+                try w.writeAll(")");
+            }
+            try w.writeAll("]");
+        },
+        .float4_array => |arr| {
+            try w.writeAll("[");
+            for (arr, 0..) |v, i| {
+                if (i > 0) try w.writeAll(", ");
+                try w.writeAll("(");
+                try writeF32(w, v[0]);
+                try w.writeAll(", ");
+                try writeF32(w, v[1]);
+                try w.writeAll(", ");
+                try writeF32(w, v[2]);
+                try w.writeAll(", ");
+                try writeF32(w, v[3]);
                 try w.writeAll(")");
             }
             try w.writeAll("]");
@@ -311,6 +343,24 @@ fn writeF32(w: anytype, val: f32) !void {
 
 fn writeTimeCode(w: anytype, time: f64) !void {
     try writeFloat(w, time);
+}
+
+// ---------------------------------------------------------------------------
+// Relationship serialization
+// ---------------------------------------------------------------------------
+
+fn writeRelationship(w: anytype, rel: *const types.Relationship, depth: u32) !void {
+    try writeIndent(w, depth);
+    if (rel.target) |target| {
+        try w.print("rel {s} = <{s}>\n", .{ rel.name, target });
+    } else if (rel.targets.items.len > 0) {
+        try w.print("rel {s} = [", .{rel.name});
+        for (rel.targets.items, 0..) |target, i| {
+            if (i > 0) try w.writeAll(", ");
+            try w.print("<{s}>", .{target});
+        }
+        try w.writeAll("]\n");
+    }
 }
 
 // ---------------------------------------------------------------------------

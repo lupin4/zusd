@@ -19,6 +19,7 @@ pub const CurveType = types.CurveType;
 pub const CurveBasis = types.CurveBasis;
 pub const CurveWrap = types.CurveWrap;
 pub const Value = types.Value;
+pub const Relationship = types.Relationship;
 pub const StageMetadata = types.StageMetadata;
 
 // Pull in tests from all submodules
@@ -402,6 +403,150 @@ test "time-sampled transform" {
 
     try expect(content, "xformOp:transform.timeSamples");
     try expect(content, "xformOpOrder");
+}
+
+test "point instancer" {
+    const alloc = std.testing.allocator;
+
+    var stage = try Stage.init(alloc, .{
+        .start_time_code = 0,
+        .end_time_code = 1,
+    });
+    defer stage.deinit();
+
+    const instancer = try stage.definePrim("/Debris", .point_instancer);
+
+    const proto_indices = [_]i32{ 0, 0, 1, 0 };
+    try instancer.setProtoIndices(&proto_indices);
+    try instancer.setPrototypeRel(&.{ "/Debris/Prototypes/Rock", "/Debris/Prototypes/Shard" });
+
+    // Frame 0
+    const pos0 = [_][3]f32{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 2, 0, 0 }, .{ 3, 0, 0 } };
+    const orient0 = [_][4]f32{ .{ 1, 0, 0, 0 }, .{ 1, 0, 0, 0 }, .{ 1, 0, 0, 0 }, .{ 1, 0, 0, 0 } };
+    const scale0 = [_][3]f32{ .{ 1, 1, 1 }, .{ 1, 1, 1 }, .{ 0.5, 0.5, 0.5 }, .{ 1, 1, 1 } };
+    try instancer.setPointsSample(0, &pos0);
+    try instancer.setOrientationsSample(0, &orient0);
+    try instancer.setScalesSample(0, &scale0);
+
+    // Frame 1
+    const pos1 = [_][3]f32{ .{ 0, 1, 0 }, .{ 1, 1, 0 }, .{ 2, 1, 0 }, .{ 3, 1, 0 } };
+    try instancer.setPointsSample(1, &pos1);
+
+    // Prototypes scope
+    _ = try stage.definePrim("/Debris/Prototypes", .scope);
+    _ = try stage.definePrim("/Debris/Prototypes/Rock", .xform);
+    _ = try stage.definePrim("/Debris/Prototypes/Shard", .xform);
+
+    const out = "test_instancer.usda";
+    try stage.save(out);
+    defer std.fs.cwd().deleteFile(out) catch {};
+
+    const content = try readTestFile(alloc, out);
+    defer alloc.free(content);
+
+    try expect(content, "def PointInstancer \"Debris\"");
+    try expect(content, "int[] protoIndices = [");
+    try expect(content, "rel prototypes = [");
+    try expect(content, "</Debris/Prototypes/Rock>");
+    try expect(content, "</Debris/Prototypes/Shard>");
+    try expect(content, "points.timeSamples");
+    try expect(content, "orientations.timeSamples");
+    try expect(content, "scales.timeSamples");
+    try expect(content, "def Scope \"Prototypes\"");
+    try expect(content, "def Xform \"Rock\"");
+    try expect(content, "def Xform \"Shard\"");
+}
+
+test "material system" {
+    const alloc = std.testing.allocator;
+
+    var stage = try Stage.init(alloc, .{
+        .default_prim = "World",
+    });
+    defer stage.deinit();
+
+    // Create material scope and a material
+    _ = try stage.definePrim("/Materials", .scope);
+    const mat = try stage.definePrim("/Materials/RedMetal", .material);
+    try mat.setShaderConnection("outputs:surface.connect", "/Materials/RedMetal/PBR.outputs:surface");
+
+    // Create shader child
+    const shader = try stage.definePrim("/Materials/RedMetal/PBR", .shader);
+    try shader.setShaderId("UsdPreviewSurface");
+    try shader.setDiffuseColor(.{ 0.8, 0.2, 0.1 });
+    try shader.setMetallic(0.9);
+    try shader.setRoughness(0.3);
+    try shader.setOpacity(1.0);
+    try shader.setShaderOutput("outputs:surface");
+
+    // Create mesh and bind material
+    const mesh = try stage.definePrim("/World/Cube", .mesh);
+    const points = [_][3]f32{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 } };
+    const counts = [_]i32{3};
+    const indices = [_]i32{ 0, 1, 2 };
+    try mesh.setPoints(&points);
+    try mesh.setFaceVertexCounts(&counts);
+    try mesh.setFaceVertexIndices(&indices);
+    try mesh.bindMaterial("/Materials/RedMetal");
+
+    const out = "test_material.usda";
+    try stage.save(out);
+    defer std.fs.cwd().deleteFile(out) catch {};
+
+    const content = try readTestFile(alloc, out);
+    defer alloc.free(content);
+
+    try expect(content, "def Scope \"Materials\"");
+    try expect(content, "def Material \"RedMetal\"");
+    try expect(content, "def Shader \"PBR\"");
+    try expect(content, "UsdPreviewSurface");
+    try expect(content, "inputs:diffuseColor");
+    try expect(content, "inputs:metallic");
+    try expect(content, "inputs:roughness");
+    try expect(content, "inputs:opacity");
+    try expect(content, "outputs:surface");
+    try expect(content, "rel material:binding = </Materials/RedMetal>");
+}
+
+test "skel root with nested skeleton" {
+    const alloc = std.testing.allocator;
+
+    var stage = try Stage.init(alloc, .{});
+    defer stage.deinit();
+
+    // SkelRoot container
+    _ = try stage.definePrim("/Character", .skel_root);
+
+    // Nested Skeleton
+    const skel = try stage.definePrim("/Character/Skel", .skeleton);
+
+    const joints = [_][]const u8{ "Root", "Root/Spine", "Root/Spine/Head" };
+    const identity = [4][4]f64{
+        .{ 1, 0, 0, 0 },
+        .{ 0, 1, 0, 0 },
+        .{ 0, 0, 1, 0 },
+        .{ 0, 0, 0, 1 },
+    };
+    const transforms = [_][4][4]f64{ identity, identity, identity };
+
+    try skel.setJoints(&joints);
+    try skel.setBindTransforms(&transforms);
+    try skel.setRestTransforms(&transforms);
+
+    const out = "test_skelroot.usda";
+    try stage.save(out);
+    defer std.fs.cwd().deleteFile(out) catch {};
+
+    const content = try readTestFile(alloc, out);
+    defer alloc.free(content);
+
+    try expect(content, "def SkelRoot \"Character\"");
+    try expect(content, "def Skeleton \"Skel\"");
+    try expect(content, "\"Root\"");
+    try expect(content, "\"Root/Spine\"");
+    try expect(content, "\"Root/Spine/Head\"");
+    try expect(content, "bindTransforms");
+    try expect(content, "restTransforms");
 }
 
 // ===========================================================================

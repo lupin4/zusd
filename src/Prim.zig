@@ -10,6 +10,7 @@ const TimeSample = types.TimeSample;
 const Attribute = types.Attribute;
 const Interpolation = types.Interpolation;
 const CustomDataEntry = types.CustomDataEntry;
+const Relationship = types.Relationship;
 
 const Self = @This();
 
@@ -25,6 +26,7 @@ children: std.ArrayListUnmanaged(*Self) = .empty,
 attributes: std.ArrayListUnmanaged(Attribute) = .empty,
 api_schemas: std.ArrayListUnmanaged([]const u8) = .empty,
 custom_data: std.ArrayListUnmanaged(CustomDataEntry) = .empty,
+relationships: std.ArrayListUnmanaged(Relationship) = .empty,
 
 // ---------------------------------------------------------------------------
 // Lifecycle
@@ -61,6 +63,14 @@ pub fn deinit(self: *Self) void {
         self.freeValue(&entry.value);
     }
     self.custom_data.deinit(self.allocator);
+
+    for (self.relationships.items) |*rel| {
+        self.allocator.free(rel.name);
+        if (rel.target) |t| self.allocator.free(t);
+        for (rel.targets.items) |t| self.allocator.free(t);
+        rel.targets.deinit(self.allocator);
+    }
+    self.relationships.deinit(self.allocator);
 
     self.allocator.free(self.name);
     self.allocator.free(self.path);
@@ -205,6 +215,80 @@ pub fn applyRigidBody(self: *Self) !void {
 }
 
 // ---------------------------------------------------------------------------
+// UsdGeomPointInstancer
+// ---------------------------------------------------------------------------
+
+pub fn setProtoIndices(self: *Self, indices: []const i32) !void {
+    try self.setStaticAttr("protoIndices", "int[]", .{ .int_array = indices });
+}
+
+pub fn setPrototypeRel(self: *Self, targets: []const []const u8) !void {
+    const rel = try self.findOrCreateRel("prototypes");
+    // Free old targets
+    for (rel.targets.items) |t| self.allocator.free(t);
+    rel.targets.items.len = 0;
+    for (targets) |t| {
+        try rel.targets.append(self.allocator, try self.allocator.dupe(u8, t));
+    }
+}
+
+pub fn setOrientations(self: *Self, orients: []const [4]f32) !void {
+    try self.setStaticAttr("orientations", "quath[]", .{ .float4_array = orients });
+}
+
+pub fn setOrientationsSample(self: *Self, time: f64, orients: []const [4]f32) !void {
+    try self.addTimeSample("orientations", "quath[]", time, .{ .float4_array = orients });
+}
+
+pub fn setScales(self: *Self, scales: []const [3]f32) !void {
+    try self.setStaticAttr("scales", "float3[]", .{ .float3_array = scales });
+}
+
+pub fn setScalesSample(self: *Self, time: f64, scales: []const [3]f32) !void {
+    try self.addTimeSample("scales", "float3[]", time, .{ .float3_array = scales });
+}
+
+// ---------------------------------------------------------------------------
+// UsdShade (Materials)
+// ---------------------------------------------------------------------------
+
+pub fn setShaderOutput(self: *Self, output_name: []const u8) !void {
+    try self.setStaticAttr(output_name, "token", .{ .token = "" });
+}
+
+pub fn setShaderConnection(self: *Self, output_name: []const u8, target_path: []const u8) !void {
+    const attr = try self.findOrCreateAttr(output_name, "token");
+    if (attr.value) |*old| self.freeValue(old);
+    attr.value = .{ .token = try self.allocator.dupe(u8, target_path) };
+}
+
+pub fn setDiffuseColor(self: *Self, color: [3]f32) !void {
+    try self.setStaticAttr("inputs:diffuseColor", "color3f", .{ .float3 = color });
+}
+
+pub fn setMetallic(self: *Self, val: f32) !void {
+    try self.setStaticAttr("inputs:metallic", "float", .{ .float_val = @floatCast(val) });
+}
+
+pub fn setRoughness(self: *Self, val: f32) !void {
+    try self.setStaticAttr("inputs:roughness", "float", .{ .float_val = @floatCast(val) });
+}
+
+pub fn setOpacity(self: *Self, val: f32) !void {
+    try self.setStaticAttr("inputs:opacity", "float", .{ .float_val = @floatCast(val) });
+}
+
+pub fn setShaderId(self: *Self, id: []const u8) !void {
+    try self.setUniformToken("info:id", id);
+}
+
+pub fn bindMaterial(self: *Self, material_path: []const u8) !void {
+    const rel = try self.findOrCreateRel("material:binding");
+    if (rel.target) |old| self.allocator.free(old);
+    rel.target = try self.allocator.dupe(u8, material_path);
+}
+
+// ---------------------------------------------------------------------------
 // Custom metadata & generic attributes
 // ---------------------------------------------------------------------------
 
@@ -267,6 +351,16 @@ fn findOrCreateAttr(self: *Self, name: []const u8, type_name: []const u8) !*Attr
     return &self.attributes.items[self.attributes.items.len - 1];
 }
 
+fn findOrCreateRel(self: *Self, name: []const u8) !*Relationship {
+    for (self.relationships.items) |*rel| {
+        if (std.mem.eql(u8, rel.name, name)) return rel;
+    }
+    try self.relationships.append(self.allocator, .{
+        .name = try self.allocator.dupe(u8, name),
+    });
+    return &self.relationships.items[self.relationships.items.len - 1];
+}
+
 fn addApiSchema(self: *Self, schema: []const u8) !void {
     for (self.api_schemas.items) |existing| {
         if (std.mem.eql(u8, existing, schema)) return;
@@ -286,11 +380,12 @@ fn freeAttribute(self: *Self, attr: *Attribute) void {
 
 fn dupeValue(self: *Self, val: Value) !Value {
     return switch (val) {
-        .bool_val, .int_val, .float_val, .float2, .float3, .matrix4d => val,
+        .bool_val, .int_val, .float_val, .float2, .float3, .float4, .matrix4d => val,
         .int_array => |arr| .{ .int_array = try self.allocator.dupe(i32, arr) },
         .float_array => |arr| .{ .float_array = try self.allocator.dupe(f32, arr) },
         .float2_array => |arr| .{ .float2_array = try self.allocator.dupe([2]f32, arr) },
         .float3_array => |arr| .{ .float3_array = try self.allocator.dupe([3]f32, arr) },
+        .float4_array => |arr| .{ .float4_array = try self.allocator.dupe([4]f32, arr) },
         .token => |s| .{ .token = try self.allocator.dupe(u8, s) },
         .token_array => |arr| {
             const duped = try self.allocator.alloc([]const u8, arr.len);
@@ -310,11 +405,12 @@ fn dupeValue(self: *Self, val: Value) !Value {
 
 fn freeValue(self: *Self, val: *Value) void {
     switch (val.*) {
-        .bool_val, .int_val, .float_val, .float2, .float3, .matrix4d => {},
+        .bool_val, .int_val, .float_val, .float2, .float3, .float4, .matrix4d => {},
         .int_array => |arr| self.allocator.free(arr),
         .float_array => |arr| self.allocator.free(arr),
         .float2_array => |arr| self.allocator.free(arr),
         .float3_array => |arr| self.allocator.free(arr),
+        .float4_array => |arr| self.allocator.free(arr),
         .token => |s| self.allocator.free(s),
         .token_array => |arr| {
             for (arr) |s| self.allocator.free(s);

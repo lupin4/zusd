@@ -12,9 +12,12 @@ Write USDA (ASCII) files with proper prim hierarchy, time sampling, and schema s
 - UsdGeomPoints (points, velocities, widths)
 - UsdGeomBasisCurves (points, curveVertexCounts, type, basis, wrap)
 - UsdGeomXform (xformOp:transform, static and time-sampled)
-- UsdSkel (joints, bindTransforms, restTransforms)
+- UsdGeomPointInstancer (protoIndices, prototypes, orientations, scales)
+- UsdSkel / UsdSkelRoot (joints, bindTransforms, restTransforms, nested skeleton)
+- UsdShade (Material, Shader, UsdPreviewSurface, material binding)
 - UsdPhysics (mass, collisionShape, rigidBody via apiSchemas)
 - Custom metadata via customData dict
+- Relationships (material binding, prototype targets)
 - Prim hierarchy with auto-created intermediate Xform prims
 - Time-sampled attributes
 
